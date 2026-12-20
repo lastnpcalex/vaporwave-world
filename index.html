@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vaporwave World (Playable)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #050512;
+    --panel: rgba(10, 9, 26, 0.86);
+    --line: rgba(0, 246, 255, 0.30);
+    --pink: #ff2fd0;
+    --cyan: #00f6ff;
+    --txt: #e8ecff;
+    --dim: #9aa2c4;
+    --ok: #4cff9a;
+    --bad: #ff5c7a;
+  }
+  * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--txt);
+    font: 13px/1.4 'Space Grotesk', system-ui, -apple-system, sans-serif;
+    touch-action: none; user-select: none;
+  }
+  canvas#view { width: 100%; height: 100%; display: block; cursor: grab; }
+  canvas#view.dragging { cursor: grabbing; }
+  canvas#view.text-drag { cursor: move; }
+  canvas#letteringOverlay {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 12; display: block;
+  }
+
+  /* Top bar */
+  #topbar {
+    position: fixed; left: 12px; right: 12px; top: 10px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    pointer-events: none; z-index: 20; flex-wrap: wrap;
+  }
+  .pill {
+    pointer-events: auto;
+    display: inline-flex; align-items: center; gap: 8px;
+    background: var(--panel); border: 1px solid var(--line);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    padding: 6px 12px; border-radius: 999px;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.45);
+  }
+  .pill a { color: var(--cyan); text-decoration: none; font-weight: 600; letter-spacing: 0.04em; }
+  .pill .sep { opacity: 0.35; }
+  .badge {
+    display: inline-block; padding: 1px 7px; border-radius: 99px;
+    font: 11px/1.4 ui-monospace, Consolas, monospace;
+    border: 1px solid rgba(76,255,154,.5); color: var(--ok);
+  }
+  .badge.bad { border-color: rgba(255,92,122,.6); color: var(--bad); }
+  #statsText { font: 11px/1.3 ui-monospace, Consolas, monospace; color: var(--dim); }
+
+  .top-actions { display: flex; align-items: center; gap: 6px; pointer-events: auto; flex-wrap: wrap; }
+  .btn {
+    background: var(--panel); border: 1px solid var(--line); color: var(--txt);
+    padding: 6px 11px; border-radius: 999px; cursor: pointer;
+    font: 600 12px/1.2 inherit; letter-spacing: 0.03em;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    transition: background .15s, border-color .15s, transform .1s;
+  }
+  .btn:hover { border-color: var(--cyan); background: rgba(0, 246, 255, 0.16); }
+  .btn.active { border-color: var(--pink); background: rgba(255, 47, 208, 0.28); color: #fff; }
+  .btn:active { transform: scale(0.96); }
+
+  /* Inventory Drawer (Right) */
+  #inventoryPanel {
+    position: fixed; right: 14px; top: 56px; width: 252px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 12px;
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 12px 36px rgba(0,0,0,0.55);
+    z-index: 25; transition: opacity .18s, transform .18s;
+  }
+  #inventoryPanel.closed { opacity: 0; pointer-events: none; transform: translateY(-8px) scale(0.98); }
+  #inventoryPanel h2, #studioPanel h2 {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em;
+    color: var(--cyan); margin: 0 0 8px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  #inventoryPanel h2 span, #studioPanel h2 span { color: var(--dim); font-weight: 400; }
+  .inv-grid { display: flex; flex-direction: column; gap: 6px; }
+  .inv-item {
+    display: flex; align-items: center; gap: 10px;
+    width: 100%; text-align: left; cursor: pointer;
+    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 10px; padding: 8px 10px; color: var(--txt);
+    transition: border-color .15s, background .15s;
+  }
+  .inv-item:hover { background: rgba(0,246,255,0.10); border-color: rgba(0,246,255,0.45); }
+  .inv-item.equipped {
+    background: linear-gradient(135deg, rgba(255,47,208,0.22), rgba(0,246,255,0.16));
+    border-color: var(--cyan);
+    box-shadow: 0 0 16px rgba(0,246,255,0.20);
+  }
+  .inv-icon {
+    width: 34px; height: 34px; border-radius: 8px;
+    background: rgba(5, 8, 22, 0.72); border: 1px solid rgba(255,255,255,0.12);
+    display: grid; place-items: center; font-size: 16px; flex-shrink: 0;
+  }
+  .inv-meta { flex: 1; min-width: 0; }
+  .inv-name { font-weight: 600; font-size: 13px; color: #fff; }
+  .inv-desc { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .inv-key {
+    font: 11px/1 ui-monospace, Consolas, monospace;
+    padding: 3px 6px; border-radius: 5px;
+    background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.14); color: var(--cyan);
+  }
+
+  /* Cyberpunk 2077-Style 4-Tab Photo Mode Panel (Left) */
+  #studioPanel {
+    position: fixed; left: 14px; top: 56px; width: 312px; max-height: calc(100vh - 80px);
+    overflow-y: auto;
+    background: var(--panel); border: 1px solid rgba(255,47,208,0.46);
+    border-radius: 14px; padding: 12px;
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 14px 40px rgba(0,0,0,0.65);
+    z-index: 25; transition: opacity .18s, transform .18s;
+  }
+  #studioPanel.closed { opacity: 0; pointer-events: none; transform: translateX(-10px) scale(0.98); }
+
+  .pm-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
+  .pm-head h2 { margin: 0; }
+  .pm-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; margin-bottom: 10px; }
+  .pm-tab {
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.14);
+    color: var(--dim); padding: 6px 2px; border-radius: 7px; cursor: pointer;
+    font: 700 9px/1.1 inherit; text-transform: uppercase; letter-spacing: 0.03em;
+  }
+  .pm-tab.on { background: rgba(0,246,255,0.18); border-color: var(--cyan); color: var(--cyan); }
+  .pm-pane { display: none; }
+  .pm-pane.on { display: block; }
+
+  .st-sec { border-top: 1px solid rgba(255,255,255,0.08); padding-top: 8px; margin-top: 8px; }
+  .st-sec:first-child { border-top: none; padding-top: 0; margin-top: 0; }
+  .st-lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--pink); margin-bottom: 4px; font-weight: 700; }
+  .st-row { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin: 4px 0; }
+  .st-btn {
+    flex: 1; min-width: 62px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16);
+    color: var(--txt); padding: 6px 7px; border-radius: 7px; cursor: pointer;
+    font: 600 11px/1.2 inherit; text-align: center;
+  }
+  .st-btn:hover { border-color: var(--cyan); background: rgba(0,246,255,0.12); }
+  .st-btn.on { border-color: var(--pink); background: rgba(255,47,208,0.30); color: #fff; }
+  .st-inp, .st-sel {
+    width: 100%; background: rgba(5,6,18,0.88); border: 1px solid rgba(0,246,255,0.32);
+    color: #fff; padding: 6px 8px; border-radius: 7px; font: 12px/1.3 inherit;
+    user-select: text;
+  }
+  .st-sl { display: grid; grid-template-columns: 82px 1fr 38px; gap: 6px; align-items: center; margin: 4px 0; font-size: 11px; color: var(--dim); }
+  .st-sl output { color: var(--cyan); text-align: right; font-family: ui-monospace, Consolas, monospace; }
+  .st-sl input[type=range] { width: 100%; accent-color: #0ff; }
+  .st-hint { font-size: 10px; color: var(--dim); margin-top: 3px; }
+
+  /* Controls help bar */
+  #helpBar {
+    position: fixed; left: 14px; bottom: 14px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 7px 12px;
+    font: 11px/1.45 ui-monospace, Consolas, monospace; color: var(--dim);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    z-index: 15; pointer-events: none;
+  }
+  #helpBar b { color: var(--cyan); font-weight: 600; }
+
+  /* Mobile touch controls */
+  #touchControls {
+    position: fixed; inset: 0; pointer-events: none; z-index: 22;
+    display: none;
+  }
+  body.touch-ui #touchControls { display: block; }
+  body.touch-ui #helpBar { display: none; }
+
+  #joyZone {
+    position: fixed; left: max(18px, env(safe-area-inset-left));
+    bottom: max(22px, env(safe-area-inset-bottom));
+    width: 132px; height: 132px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(0,246,255,0.12), rgba(12,10,30,0.42));
+    border: 1.5px solid rgba(0,246,255,0.42);
+    backdrop-filter: blur(6px);
+    pointer-events: auto; touch-action: none;
+    display: grid; place-items: center;
+  }
+  #joyKnob {
+    width: 52px; height: 52px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, rgba(0,246,255,0.85), rgba(255,47,208,0.65));
+    border: 1.5px solid #fff;
+    box-shadow: 0 0 18px rgba(0,246,255,0.55);
+    transform: translate(0px, 0px);
+    pointer-events: none;
+  }
+  #touchBtns {
+    position: fixed; right: max(18px, env(safe-area-inset-right));
+    bottom: max(24px, env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; gap: 10px; align-items: flex-end;
+    pointer-events: auto;
+  }
+  .tbtn {
+    min-width: 68px; height: 48px; padding: 0 16px; border-radius: 999px;
+    background: var(--panel); border: 1.5px solid var(--line); color: #fff;
+    font: 700 12px/1 inherit; letter-spacing: 0.06em; text-transform: uppercase;
+    backdrop-filter: blur(8px); cursor: pointer;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+  }
+  .tbtn.on { border-color: var(--pink); background: rgba(255,47,208,0.32); }
+
+  #loadingOverlay {
+    position: fixed; inset: 0; display: grid; place-items: center;
+    background: radial-gradient(circle at 50% 45%, #160930 0%, #050512 75%);
+    z-index: 40; transition: opacity .35s;
+  }
+  #loadingOverlay.hidden { opacity: 0; pointer-events: none; }
+  .loader-box {
+    text-align: center; padding: 20px 28px; border-radius: 14px;
+    background: rgba(12,10,30,0.82); border: 1px solid var(--line);
+  }
+  .loader-box h1 { color: var(--cyan); font-size: 16px; letter-spacing: 0.1em; margin-bottom: 6px; }
+  .loader-box p { color: var(--dim); font: 12px ui-monospace, Consolas, monospace; }
+
+  #err {
+    position: fixed; left: 14px; bottom: 54px; max-width: 440px;
+    color: var(--bad); font: 11px/1.4 ui-monospace, Consolas, monospace;
+    pointer-events: none; white-space: pre-wrap; z-index: 35;
+    text-shadow: 0 1px 4px #000;
+  }
+
+  body.qa-clean #topbar,
+  body.qa-clean #inventoryPanel,
+  body.qa-clean #studioPanel,
+  body.qa-clean #helpBar,
+  body.qa-clean #touchControls { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<canvas id="letteringOverlay"></canvas>
+
+<div id="topbar">
+  <div class="pill">
+    <a href="index.html">&larr; ATELIER</a>
+    <span class="sep">&middot;</span>
+    <span>VAPORWAVE WORLD</span>
+    <span id="backendBadge" class="badge">WebGPU</span>
+    <span id="statsText">Init...</span>
+  </div>
+  <div class="top-actions">
+    <button id="photoBtn" class="btn" title="Cyberpunk Photo Mode (P)">Photo Mode</button>
+    <button id="timeBtn" class="btn" title="Cycle Day / Sunset / Night (T)">Sunset</button>
+    <button id="weatherBtn" class="btn" title="Cycle Dry / Rain / Wet Weather">Auto Weather</button>
+    <button id="invToggleBtn" class="btn active" title="Toggle Hat Inventory (I)">Inventory</button>
+    <button id="toneBtn" class="btn" title="Switch Filmic Tone Mapping">AgX</button>
+    <button id="touchToggleBtn" class="btn" title="Toggle Mobile Touch Controls">Touch</button>
+    <button id="resetCamBtn" class="btn" title="Reset Camera (R)">Reset Cam</button>
+  </div>
+</div>
+
+<!-- Cyberpunk 2077-Style 4-Tab Photo Mode -->
+<aside id="studioPanel" class="closed">
+  <div class="pm-head">
+    <h2>Photo Mode <span>Key P</span></h2>
+    <div style="display:flex;gap:5px">
+      <button id="pmPauseBtn" class="st-btn on" style="min-width:68px;padding:4px 8px">Frozen</button>
+      <button id="exportPngBtn" class="st-btn" style="min-width:64px;padding:4px 8px;border-color:var(--cyan);color:var(--cyan)">Export PNG</button>
+    </div>
+  </div>
+
+  <div class="pm-tabs">
+    <button class="pm-tab on" data-tab="cam">Camera</button>
+    <button class="pm-tab" data-tab="pose">Pose</button>
+    <button class="pm-tab" data-tab="light">Light</button>
+    <button class="pm-tab" data-tab="fx">Effects</button>
+    <button class="pm-tab" data-tab="frame">Frame</button>
+  </div>
+
+  <!-- TAB 1: CAMERA & DOF -->
+  <div class="pm-pane on" data-pane="cam">
+    <div class="st-sec">
+      <div class="st-lbl">Lens &amp; Framing</div>
+      <div class="st-row">
+        <button class="st-btn on" data-campreset="third">3rd Person</button>
+        <button class="st-btn" data-campreset="portrait">Portrait</button>
+        <button class="st-btn" data-campreset="first">1st Person</button>
+      </div>
+      <div class="st-sl"><label>FOV (&deg;)</label><input id="pmFov" type="range" min="18" max="88" step="1" value="44"><output id="pmFovo">44</output></div>
+      <div class="st-sl"><label>Zoom Dist</label><input id="pmZoom" type="range" min="0.8" max="12" step="0.1" value="4.3"><output id="pmZoomo">4.3</output></div>
+      <div class="st-sl"><label>Roll Tilt (&deg;)</label><input id="pmRoll" type="range" min="-45" max="45" step="1" value="0"><output id="pmRollo">0</output></div>
+      <div class="st-row">
+        <button id="pmNoClipBtn" class="st-btn">Cam Collision: ON</button>
+      </div>
+      <div class="st-hint">In Photo Mode: Drag orbits &middot; Wheel zooms &middot; WASD pans camera.</div>
+    </div>
+    <div class="st-sec">
+      <div class="st-lbl">Depth of Field</div>
+      <div class="st-sl"><label>Aperture</label><input id="pmDof" type="range" min="0" max="1" step="0.02" value="0"><output id="pmDofo">0.00</output></div>
+    </div>
+  </div>
+
+  <!-- TAB 2: POSE, LOOK & TOMAHAWK -->
+  <div class="pm-pane" data-pane="pose">
+    <div class="st-sec">
+      <div class="st-lbl">Anthropic Tomahawk Mode</div>
+      <div class="st-row">
+        <button class="st-btn on" data-toma="off">On Foot</button>
+        <button class="st-btn" data-toma="riding">Mounted</button>
+        <button class="st-btn" data-toma="yeehaw">Full Yeehaw!</button>
+      </div>
+      <div class="st-hint">Mounted lets Alex wear any hat; Full Yeehaw! waves Cowboy Hat overhead.</div>
+    </div>
+    <div class="st-sec">
+      <div class="st-lbl">Tomahawk Missile Hat</div>
+      <div class="st-row">
+        <button class="st-btn on" data-tomahat="none">None</button>
+        <button class="st-btn" data-tomahat="cowboy">Cowboy</button>
+        <button class="st-btn" data-tomahat="santa">Santa</button>
+      </div>
+    </div>
+    <div class="st-sec">
+      <div class="st-lbl">Character Pose &amp; Gaze</div>
+      <div class="st-row">
+        <button id="pmLookCamBtn" class="st-btn">Look at Camera</button>
+        <button id="pmVisBtn" class="st-btn on">Visible</button>
+      </div>
+      <div class="st-row">
+        <button class="st-btn" data-pose="Idle">Idle</button>
+        <button class="st-btn" data-pose="Walk">Walk</button>
+        <button class="st-btn" data-pose="Run">Run</button>
+        <button class="st-btn" data-pose="Jump">Jump</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: STUDIO LIGHTING -->
+  <div class="pm-pane" data-pane="light">
+    <div class="st-sec">
+      <div class="st-lbl">Key Light</div>
+      <div class="st-row" style="align-items:center">
+        <span style="font-size:10px;color:var(--muted);flex:1">Key Tint</span>
+        <input id="pmKeyCol" type="color" value="#ffe8f4" style="width:36px;height:24px;padding:0;border:1px solid var(--line);background:none;border-radius:6px">
+      </div>
+      <div class="st-sl"><label>Intensity</label><input id="pmKeyInt" type="range" min="0" max="4" step="0.05" value="1.55"><output id="pmKeyInto">1.55</output></div>
+      <div class="st-sl"><label>Azimuth (&deg;)</label><input id="pmKeyAz" type="range" min="0" max="360" step="2" value="32"><output id="pmKeyAzo">32</output></div>
+      <div class="st-sl"><label>Elev (&deg;)</label><input id="pmKeyEl" type="range" min="5" max="85" step="1" value="38"><output id="pmKeyElo">38</output></div>
+    </div>
+    <div class="st-sec">
+      <div class="st-lbl">Rim Light (Neon Edge)</div>
+      <div class="st-row" style="align-items:center">
+        <span style="font-size:10px;color:var(--muted);flex:1">Rim Tint</span>
+        <input id="pmRimCol" type="color" value="#ff38c8" style="width:36px;height:24px;padding:0;border:1px solid var(--line);background:none;border-radius:6px">
+      </div>
+      <div class="st-sl"><label>Intensity</label><input id="pmRimInt" type="range" min="0" max="5" step="0.05" value="1.15"><output id="pmRimInto">1.15</output></div>
+      <div class="st-sl"><label>Azimuth (&deg;)</label><input id="pmRimAz" type="range" min="0" max="360" step="2" value="210"><output id="pmRimAzo">210</output></div>
+    </div>
+    <div class="st-sec">
+      <div class="st-lbl">Fill &amp; Environment IBL</div>
+      <div class="st-sl"><label>Fill Light</label><input id="pmFillInt" type="range" min="0" max="2.5" step="0.05" value="0.62"><output id="pmFillInto">0.62</output></div>
+      <div class="st-sl"><label>IBL Env</label><input id="pmEnvInt" type="range" min="0" max="1.6" step="0.02" value="0.58"><output id="pmEnvInto">0.58</output></div>
+      <div class="st-row">
+        <button id="pmLightResetBtn" class="st-btn">Reset Lights</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 4: EFFECTS & PRESETS -->
+  <div class="pm-pane" data-pane="fx">
+    <div class="st-sec">
+      <div class="st-lbl">Grade &amp; Optics</div>
+      <div class="st-sl"><label>Exposure</label><input id="pmExpo" type="range" min="0.5" max="1.8" step="0.02" value="1.04"><output id="pmExpoo">1.04</output></div>
+      <div class="st-sl"><label>Contrast</label><input id="pmContrast" type="range" min="0.7" max="1.45" step="0.02" value="1.0"><output id="pmContrasto">1.00</output></div>
+      <div class="st-sl"><label>Vignette</label><input id="pmVig" type="range" min="0" max="0.75" step="0.02" value="0.0"><output id="pmVigo">0.00</output></div>
+    </div>
+    <div class="st-sec">
+      <div class="st-lbl">Post Filter (WebGPU/TSL)</div>
+      <select id="fxPresetSel" class="st-sel">
+        <option value="none" selected>Clean Optical Render</option>
+        <option value="crt_trinitron">CRT Trinitron + Halation</option>
+        <option value="braille_slop">Acid Burn Braille (Slop Loom)</option>
+        <option value="braille_acid">Acid Burn Braille (OG)</option>
+        <option value="dither_acid">Bayer Dither (Acidburn)</option>
+        <option value="glitch_crt">Glitch Tear + CRT</option>
+      </select>
+    </div>
+    <div class="st-sec">
+      <div class="st-lbl">Custom Preset Slots</div>
+      <div class="st-row">
+        <button class="st-btn" data-save-slot="1">Save 1</button>
+        <button class="st-btn" data-load-slot="1">Load 1</button>
+        <button class="st-btn" data-save-slot="2">Save 2</button>
+        <button class="st-btn" data-load-slot="2">Load 2</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 4: FRAMING, PFP RINGS & METALLIC TEXT -->
+  <div class="pm-pane" data-pane="frame">
+    <div class="st-sec">
+      <div class="st-lbl">Aspect &amp; OG PFP Ring</div>
+      <div class="st-row">
+        <button class="st-btn on" data-frame="free">Free</button>
+        <button class="st-btn" data-frame="pfp">PFP 1:1</button>
+        <button class="st-btn" data-frame="banner">Banner 3:1</button>
+      </div>
+      <div class="st-row">
+        <select id="pmRingPal" class="st-sel">
+          <option value="vaporwave" selected>Ring: OG Vaporwave</option>
+          <option value="sunset">Ring: Outrun Sunset</option>
+          <option value="ice">Ring: Ice Chrome</option>
+          <option value="acid">Ring: Acid Burn</option>
+          <option value="none">Ring: Off</option>
+        </select>
+      </div>
+      <div class="st-sl"><label>Ring Width</label><input id="pmRingW" type="range" min="0.01" max="0.055" step="0.002" value="0.026"><output id="pmRingWo">2.6%</output></div>
+    </div>
+    <div class="st-sec">
+      <div class="st-lbl">AA Metallic Text (Drag on Screen!)</div>
+      <div class="st-row">
+        <button id="capEnabledBtn" class="st-btn">Show Text</button>
+        <button id="capGridBtn" class="st-btn on">Grid Reflect</button>
+      </div>
+      <div class="st-row">
+        <input id="capText" class="st-inp" type="text" value="YEEHAW|ALL NIGHTMARES" placeholder="Text (use | for newline)">
+      </div>
+      <div class="st-row">
+        <select id="capStyle" class="st-sel" style="flex:1">
+          <option value="mixed" selected>Mixed (Chrome+Irid)</option>
+          <option value="chrome">Warm Chrome</option>
+          <option value="ice">Ice Chrome</option>
+          <option value="ruby">Ruby Chrome</option>
+          <option value="iridescent">Iridescent</option>
+        </select>
+        <select id="capFont" class="st-sel" style="flex:0.8">
+          <option value="Sculpted" selected>Sculpted</option>
+          <option value="block">Block</option>
+          <option value="Orbitron">Orbitron</option>
+        </select>
+        <input id="capTint" type="color" value="#ffffff" title="Tint color" style="width:32px;height:30px;padding:0;border:1px solid var(--line);background:none;border-radius:6px">
+      </div>
+      <div class="st-sl"><label>Size %</label><input id="capSize" type="range" min="4" max="22" step="0.5" value="11"><output id="capSizeo">11</output></div>
+      <div class="st-sl"><label>Curve</label><input id="capCurve" type="range" min="-100" max="100" step="2" value="0"><output id="capCurveo">0</output></div>
+      <div class="st-sl"><label>Bevel</label><input id="capBevel" type="range" min="0" max="2" step="0.05" value="1.0"><output id="capBevelo">1.0</output></div>
+      <div class="st-sl"><label>Glow</label><input id="capGlow" type="range" min="0" max="2" step="0.05" value="0.85"><output id="capGlowo">0.85</output></div>
+      <div class="st-hint">Shift+Drag (or drag near text) to reposition text anywhere!</div>
+    </div>
+  </div>
+</aside>
+
+<aside id="inventoryPanel">
+  <h2>Hat Inventory <span>Keys 1-3</span></h2>
+  <div class="inv-grid" id="invList"></div>
+</aside>
+
+<div id="helpBar">
+  <b>WASD</b> Move &middot; <b>Shift</b> Run &middot; <b>Space</b> Jump &middot; <b>Drag</b> Orbit &middot; <b>1-3</b> Hats &middot; <b>P</b> Photo Mode &middot; <b>T</b> Day/Night &middot; <b>I</b> Inventory
+</div>
+
+<div id="touchControls">
+  <div id="joyZone"><div id="joyKnob"></div></div>
+  <div id="touchBtns">
+    <button id="touchSprintBtn" class="tbtn">Sprint</button>
+    <button id="touchJumpBtn" class="tbtn">Jump</button>
+  </div>
+</div>
+
+<div id="loadingOverlay">
+  <div class="loader-box">
+    <h1>VAPORWAVE WIREFRAME WORLD</h1>
+    <p id="loadStatus">Initializing WebGPU + HDR RenderPipeline...</p>
+  </div>
+</div>
+
+<div id="err"></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "./lab/vendor/node_modules/three/build/three.webgpu.js",
+  "three/webgpu": "./lab/vendor/node_modules/three/build/three.webgpu.js",
+  "three/tsl": "./lab/vendor/node_modules/three/build/three.tsl.js",
+  "three/addons/": "./lab/vendor/node_modules/three/examples/jsm/"
+} }
+</script>
+<script type="module" src="vaporwave_world.js"></script>
+</body>
+</html>
